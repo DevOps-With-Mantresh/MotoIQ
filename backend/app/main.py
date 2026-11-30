@@ -3,10 +3,10 @@ import os
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
-from .models import Rider, Ride, Chat
+from .models import Rider, Ride, Chat, LocationSearch, Discovery
 from .catalog import BIKES, BY_ID, NOTICE
 from .engine import recommend, scenario, ride_plan
-from . import providers, assistant
+from . import providers, assistant, maps, discovery
 
 app=FastAPI(title='MotoIQ API',version='0.1.0')
 origins=[x.strip() for x in os.getenv('CORS_ORIGINS','').split(',') if x.strip()]
@@ -16,7 +16,24 @@ def validate_fav(r):
     if r.favourite_id and r.favourite_id not in BY_ID: raise HTTPException(404,'Unknown favourite motorcycle')
 
 @app.get('/api/health')
-def health(): return {'status':'ok','version':'0.1.0','ai_configured':bool(os.getenv('AI_API_KEY') and os.getenv('AI_MODEL')),'route_configured':bool(os.getenv('OSRM_BASE_URL')),'weather_configured':os.getenv('ENABLE_OPEN_METEO','false').lower()=='true'}
+def health(): return {'status':'ok','version':'0.1.0','ai_configured':bool(os.getenv('AI_API_KEY') and os.getenv('AI_MODEL')),'route_configured':bool(os.getenv('OSRM_BASE_URL')),'maps_configured':maps.configured(),'weather_configured':os.getenv('ENABLE_OPEN_METEO','false').lower()=='true'}
+
+@app.post('/api/locations/search')
+async def location_search(req:LocationSearch):
+    if not req.share_locations:
+        raise HTTPException(422,'Allow Google Maps to process your location search first')
+    try:
+        return {'places':await maps.search(req.query),'source':'Google Maps'}
+    except maps.MapsUnavailable as exc:
+        raise HTTPException(503,str(exc)) from None
+
+@app.post('/api/discover')
+async def discover(req:Discovery):
+    validate_fav(req.rider)
+    try:
+        return await discovery.discover(req)
+    except maps.MapsUnavailable as exc:
+        raise HTTPException(503,str(exc)) from None
 @app.get('/api/bikes')
 def bikes(): return {'bikes':BIKES,'notice':NOTICE}
 @app.post('/api/recommend')

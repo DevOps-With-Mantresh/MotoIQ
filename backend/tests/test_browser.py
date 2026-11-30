@@ -2,6 +2,7 @@
 import os, subprocess, sys, time, socket, shutil
 import pytest, httpx
 from pathlib import Path
+from browser_support import complete_discovery
 
 pytestmark=pytest.mark.skipif(os.getenv('MOTOIQ_HTTP_BROWSER_TEST')!='1',reason='Opt-in browser test')
 
@@ -9,8 +10,10 @@ pytestmark=pytest.mark.skipif(os.getenv('MOTOIQ_HTTP_BROWSER_TEST')!='1',reason=
 def live():
     with socket.socket() as s:
         s.bind(('127.0.0.1',0)); port=s.getsockname()[1]
-    env={k:v for k,v in os.environ.items() if k not in ['AI_API_KEY','AI_MODEL','OSRM_BASE_URL','ENABLE_OPEN_METEO']}
-    p=subprocess.Popen([sys.executable,'-m','uvicorn','app.main:app','--host','127.0.0.1','--port',str(port)],cwd=Path(__file__).resolve().parents[1],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    env={k:v for k,v in os.environ.items() if k not in ['AI_API_KEY','AI_MODEL','OSRM_BASE_URL','ENABLE_OPEN_METEO','GOOGLE_MAPS_API_KEY','GOOGLE_MAPS_ENABLE_ELEVATION']}
+    env['PYTHONPATH']=str(Path(__file__).resolve().parent)
+    script=f"from browser_support import configure; configure(); import uvicorn; uvicorn.run('app.main:app',host='127.0.0.1',port={port})"
+    p=subprocess.Popen([sys.executable,'-c',script],cwd=Path(__file__).resolve().parents[1],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
     url=f'http://127.0.0.1:{port}'
     try:
         for _ in range(60):
@@ -31,13 +34,12 @@ def test_desktop_and_mobile_flow(live):
                 page=browser.new_page(viewport=viewport); errors=[]
                 page.on('pageerror',lambda err:errors.append(str(err)))
                 page.goto(live);expect(page.locator('#status')).to_have_text('Offline engine')
-                page.locator('#favourite_id').select_option('himalayan450');page.locator('#profile-form button[type=submit]').click()
-                expect(page.locator('#results')).to_be_visible();expect(page.locator('#favourite')).to_contain_text('Over budget');expect(page.locator('#scenarios')).to_contain_text('baseline')
+                complete_discovery(page)
                 page.locator('#ride-form button').click();expect(page.locator('#ride-result')).to_contain_text('Suggested gear')
                 page.locator('#question').fill('What if my budget increases?');page.locator('#chat-form button').click();expect(page.locator('#chat-result')).to_contain_text('OFFLINE / RULE ENGINE')
                 assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth')
                 if os.getenv('MOTOIQ_SCREENSHOT_DIR'):
                     output=Path(os.environ['MOTOIQ_SCREENSHOT_DIR']);output.mkdir(parents=True,exist_ok=True);page.screenshot(path=str(output/f"motoiq-{viewport['width']}.png"),full_page=True)
-                page.reload();expect(page.locator('#favourite_id')).to_have_value('himalayan450');assert not errors
+                page.reload();expect(page.locator('#favourite_id')).to_have_value('himalayan450');expect(page.locator('#home_query')).to_have_value('');expect(page.locator('#results')).to_be_hidden();assert not errors
                 page.close()
         finally:browser.close()
